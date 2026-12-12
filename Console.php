@@ -61,6 +61,7 @@ $methods = [
     "uploadCertificate" => ["domainname", "cert"],
     "deleteCertificate" => ["domainname"],
     "FetchSoftaculousLink" => [],
+    "FetchServerIP" => [],
     "showErrorPage" => ["domainname", "option"],
     "UpdateErrorPages" => ["domainname", "v400", "v401", "v403", "v404", "v503"],
     "ShowPHPConfig" => ["domainname", "option"],
