@@ -1,5 +1,5 @@
 <?php
-/*Vista Panel Vast API Library Version : 3 by Firaz Hosting(Owned By Firaz Server)
+/*Vista Panel Vast API Library Version : 4 by Firaz Hosting(Owned By Firaz Server)
 Owner of this project: @firazserver-cmd
 
 Content: application/x-www-form-urlencoded 
@@ -896,7 +896,186 @@ class VistaPanelVastApi {
 
 		return $domains;
 	}
+	/**
+	 * Reads the PHP Version page once and returns what the other PHP version
+	 * methods need:
+	 *   [
+	 *     "versions" => ["7.4", "8.1", ...],   // value of every <option>
+	 *     "selected" => "8.4",                 // option marked as selected (or null)
+	 *     "csrf"     => "...",                 // _rp_csrf value required to change the version
+	 *   ]
+	 */
+	private function fetchPhpVersionData() {
+		$this->IsUserLogin();
 
+		$html = $this->simpleCurl(
+					$this->cpanelUrl . "/panel/indexpl.php?option=setphpversion&ttt=" . $this->getToken(),
+					false,
+					[],
+					false,
+					[$this->cookie],
+					true
+				);
+
+		if (empty($html)) {
+			throw new Exception("Unable to retrieve the PHP version page.");
+		}
+
+		libxml_use_internal_errors(true);
+
+		$dom = new DOMDocument();
+
+		if (!@$dom->loadHTML($html)) {
+			libxml_clear_errors();
+			throw new Exception("Unable to parse the PHP version page.");
+		}
+
+		libxml_clear_errors();
+
+		$xpath = new DOMXPath($dom);
+
+		// <select name="php_version"> holds the available versions
+		$select = $xpath->query('//select[@name="php_version"]');
+
+		if ($select->length === 0) {
+			throw new Exception(
+				"php_version selector was not found on the VistaPanel PHP version page."
+			);
+		}
+
+		$versions = [];
+		$selected = null;
+
+		foreach ($select->item(0)->getElementsByTagName("option") as $option) {
+			$value = trim($option->getAttribute("value"));
+
+			if ($value === "") {
+				continue;
+			}
+
+			$versions[] = $value;
+
+			// The current version carries the "selected" attribute
+			if ($option->hasAttribute("selected")) {
+				$selected = $value;
+			}
+		}
+
+		if (empty($versions)) {
+			throw new Exception("No PHP versions were found on the VistaPanel PHP version page.");
+		}
+
+		// CSRF token of the change form (falls back to any _rp_csrf input)
+		$csrf = "";
+		$csrfNode = $xpath->query('//form[contains(@action,"setphpversion")]//input[@name="_rp_csrf"]');
+
+		if ($csrfNode->length === 0) {
+			$csrfNode = $xpath->query('//input[@name="_rp_csrf"]');
+		}
+
+		if ($csrfNode->length > 0) {
+			$csrf = $csrfNode->item(0)->getAttribute("value");
+		}
+
+		return [
+				   "versions" => $versions,
+				   "selected" => $selected,
+				   "csrf" => $csrf,
+			   ];
+	}
+
+	/**
+	 * NEW: returns the PHP versions that can be selected.
+	 * Example: ["7.4", "8.1", "8.2", "8.3", "8.4", "8.5"]
+	 */
+	public function ListPHPVersion() {
+		$data = $this->fetchPhpVersionData();
+
+		return $data["versions"];
+	}
+
+	/**
+	 * NEW: returns the PHP version currently in use, e.g. "8.4".
+	 * Throws an Exception if the panel does not mark a version as selected.
+	 */
+	public function FetchPHPVersion() {
+		$data = $this->fetchPhpVersionData();
+
+		if ($data["selected"] === null) {
+			throw new Exception("The current PHP version was not found on the VistaPanel PHP version page.");
+		}
+
+		return $data["selected"];
+	}
+
+	/**
+	 * NEW: changes the PHP version used by the account.
+	 * The choice applies to all domains and subdomains, and the panel says a
+	 * change takes about 30 seconds to take effect.
+	 *
+	 * @param string $version A version from ListPHPVersion(), e.g. "8.3"
+	 *                        ("PHP 8.3" is accepted as well).
+	 * @return bool true after the change request was accepted by the panel
+	 */
+	public function SetPHPVersion($version = "") {
+		$this->IsUserLogin();
+
+		// Accept "8.3", 8.3 and "PHP 8.3"
+		$version = trim(preg_replace('/^php\s*/i', '', trim((string) $version)));
+
+		$this->checkForEmptyParams(compact("version"));
+
+		$data = $this->fetchPhpVersionData();
+
+		if (!in_array($version, $data["versions"], true)) {
+			throw new Exception(
+				"Invalid PHP version. Available versions: " . implode(", ", $data["versions"]) . "."
+			);
+		}
+
+		if ($data["csrf"] === "") {
+			throw new Exception("Security token (_rp_csrf) was not found on the PHP version page.");
+		}
+
+		$result = $this->simpleCurl(
+					  $this->cpanelUrl . "/panel/indexpl.php?option=setphpversion",
+					  true,
+					  [
+						  "_rp_csrf" => $data["csrf"],
+						  "php_version" => $version,
+					  ],
+					  false,
+					  [$this->cookie],
+					  true
+				  );
+
+		// Report an error message shown by the panel, if there is one
+		libxml_use_internal_errors(true);
+
+		$dom = new DOMDocument();
+
+		if (!empty($result) && @$dom->loadHTML($result)) {
+			$xpath = new DOMXPath($dom);
+
+			$errorNodes = $xpath->query(
+							  '//*[contains(@class,"alert-danger") or contains(@class,"alert-error")]'
+						  );
+
+			if ($errorNodes->length > 0) {
+				$message = trim(preg_replace('/\s+/', ' ', $errorNodes->item(0)->textContent));
+
+				libxml_clear_errors();
+
+				throw new Exception(
+					$message !== "" ? $message : "The panel did not accept the PHP version change."
+				);
+			}
+		}
+
+		libxml_clear_errors();
+
+		return true;
+	}
 	public function ListDomainForSubdomain() {
 		$this->IsUserLogin();
 
